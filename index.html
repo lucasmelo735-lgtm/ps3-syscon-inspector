@@ -12,7 +12,7 @@ main{max-width:1240px;padding-top:23px}header{padding:12px 24px}header div{max-w
 @media(max-width:520px){main{padding:16px 11px 28px}header{padding:11px 13px}.panel{padding:12px}.section-heading h2{font-size:17px}.connection-row .field{flex:1 0 100%}.connection-row button{flex:1 1 auto;white-space:normal}.main-actions button{flex:1 1 auto}.hdmi-auto-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hdmi-result{padding:8px}.ha-value{font-size:14px}.auto-title{flex:1 0 100%}.hdmi-auto #hdmiAuto{flex:1}.console-panel summary small{display:none}.summary-note{float:none;display:inline-block}}
 </style></head>
 <body><header><div><a class="brand" href="https://lucasmelo735-lgtm.github.io/upstation-site/">UP<b>STATION</b> TOOLS</a><a href="https://github.com/lucasmelo735-lgtm/ps3-syscon-inspector">Código-fonte ↗</a></div></header>
-<main><div class="eyebrow">Diagnóstico de bancada / PlayStation 3</div><div class="hero-line"><h1>PS3 SYSCON Inspector</h1><span class="tag">Alpha · v0.5.0</span></div><p class="intro muted">Diagnóstico via UART · Histórico de erros, sequência de start e teste HDMI.</p>
+<main><div class="eyebrow">Diagnóstico de bancada / PlayStation 3</div><div class="hero-line"><h1>PS3 SYSCON Inspector</h1><span class="tag">Alpha · v0.5.1</span></div><p class="intro muted">Diagnóstico via UART · Histórico de erros, sequência de start e teste HDMI.</p>
 <section class="panel compact" id="connectionPanel"><div class="bar section-heading"><h2>Conexão SYSCON</h2><span id="status" class="status" role="status">Desconectado</span></div>
 <div class="connection-row"><div class="field"><label for="mode">Tipo de SYSCON</label><select id="mode"><option value="SW">SW — Sherwood</option><option value="CXR">CXR — Mullion externo</option><option value="CXRF">CXRF — Mullion interno</option></select></div><button class="primary" id="connect">Conectar UART</button><button id="auth" disabled>Autenticar</button><button id="disconnect" disabled>Desconectar</button></div>
 <p id="notice" class="connection-note">Chrome ou Edge no computador. Confira o nível lógico da placa; conecte TX/RX cruzados e GND, sem VCC. O modo CXRF exige preparação DIAG.</p>
@@ -66,7 +66,7 @@ function describe(code){const end=code.slice(-4);return hints[end]||(end.startsW
 function status(text,kind=""){ $("status").textContent=text;$("status").className="status "+kind }
 function detail(text){$("detail").textContent=text}
 function log(text){const stamp=new Date().toLocaleTimeString("pt-BR");history+= "["+stamp+"] "+text+"\n";$("terminal").textContent=history.slice(-70000);$("terminal").scrollTop=$("terminal").scrollHeight}
-function buttons(){const connected=!!port&&!closing;$("connect").disabled=connected||busy||closing||!("serial" in navigator);$("disconnect").disabled=!connected||busy;$("mode").disabled=connected||busy;$("baud").disabled=connected||busy;$("style").disabled=busy;$("auth").disabled=!connected||busy;$("read").disabled=!connected||busy||!authenticated;$("send").disabled=!connected||busy;$("clear").disabled=!connected||busy||!authenticated||connectedMode==="SW";updateShortcuts(connected);updateHdmi(connected);$("stop").disabled=!busy||!reading;$("analyze").disabled=busy;$("file").disabled=busy;$("example").disabled=busy}
+function buttons(){const connected=!!port&&!closing;$("connect").disabled=connected||busy||closing||!("serial" in navigator);$("disconnect").disabled=!connected||busy;$("mode").disabled=connected||busy;$("baud").disabled=connected||busy;$("style").disabled=busy;$("auth").disabled=!connected||busy;$("read").disabled=!connected||busy||!authenticated;$("send").disabled=!connected||busy;$("clear").disabled=!canClearHistory(connected,busy,authenticated,connectedMode);$("clear").title=$("clear").disabled?(!connected?"Conecte a UART":!authenticated?"Autentique o SYSCON":busy?"Aguarde a operação atual":"Modo não suportado"):"Apagar o histórico de erros do SYSCON";updateShortcuts(connected);updateHdmi(connected);$("stop").disabled=!busy||!reading;$("analyze").disabled=busy;$("file").disabled=busy;$("example").disabled=busy}
 let reading=false;
 function render(){const body=$("rows");body.replaceChildren();$("count").textContent=records.length;if(!records.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=4;td.textContent="Nenhum código identificado.";tr.append(td);body.append(tr);return}records.forEach((r,i)=>{const tr=document.createElement("tr");[String(r.index??i),r.code,describe(r.code),r.time==="FFFFFFFF"?"Sem data":r.time||"—"].forEach(v=>{const td=document.createElement("td");td.textContent=v;tr.append(td)});body.append(tr)})}
 function setMode(){const mode=$("mode").value;$("baud").value=mode==="CXRF"?"115200":"57600";$("style").value=mode==="CXR"?"external":"internal";buttons()}
@@ -88,7 +88,22 @@ async function run(fn){if(busy)return;busy=true;buttons();try{await fn()}catch(e
 $("auth").onclick=()=>run(authenticate);
 $("read").onclick=()=>run(async()=>{reading=true;cancelRead=false;buttons();records=[];render();$("progress").value=0;if($("style").value==="internal"){detail("Lendo errlog interno...");const result=await exchange("errlog",2000);records=decodeRows(result.data);render();$("progress").value=32;detail(records.length?"Leitura interna: "+records.length+" registros identificados.":"Nenhum código identificado; confirme o retorno bruto no terminal.");return}let scanned=0;try{for(let i=0;i<32;i++){if(cancelRead)break;const index=i.toString(16).padStart(2,"0").toUpperCase();detail("Lendo posição "+index+" de 1F...");const r=await exchange("ERRLOG GET "+index);if(r.status!=="00000000")throw Error("Leitura sem status OK na posição "+index);const fields=r.data.trim().split(/\s+/);if(!/^(?:A[0-9A-F]{7}|FFFFFFFF|00000000)$/i.test(fields[0]||""))throw Error("Formato inesperado na posição "+index+". Veja o terminal.");const code=fields[0].toUpperCase();if(code.startsWith("A"))records.push({index,code,time:/^[0-9A-F]{8}$/i.test(fields[1]||"")?fields[1].toUpperCase():""});scanned++;$("progress").value=scanned;render()}}catch(e){throw Error("Leitura parcial ("+scanned+"/32): "+e.message)}detail((cancelRead?"Leitura interrompida: ":"Leitura concluída: ")+scanned+"/32 posições, "+records.length+" registros.")});
 $("stop").onclick=()=>{cancelRead=true;detail("Interrupção solicitada; aguardando a resposta atual.")};
-$("clear").onclick=()=>{if(!authenticated||connectedMode==="SW")return;const cmd=connectedMode==="CXR"?"ERRLOG CLEAR":"clearerrlog";if(!confirm("Isso apaga permanentemente o histórico de erros do console. Exporte o log antes. Enviar "+cmd+"?"))return;run(async()=>{const r=await exchange(cmd,1500);detail("Comando enviado. Confira a resposta no terminal e releia para confirmar.");log("Retorno: "+r.raw)})};
+function clearHistoryCommand(mode){return mode==="CXRF"?"clearerrlog":["CXR","SW"].includes(mode)?"ERRLOG CLEAR":null}
+function canClearHistory(connected,busy,authenticated,mode){return !!(connected&&!busy&&authenticated&&clearHistoryCommand(mode))}
+function clearHistoryResponse(r,cmd){
+ if(r.status&&r.status!=="00000000")throw Error("Limpeza recusada: "+r.status);
+ const lines=String(r.data||"").split(/\r\n|\r|\n/).map(x=>x.trim()).filter(x=>x&&x!==cmd);
+ const text=lines.join("\n");
+ if(/(?:unknown|invalid|unrecognized|unsupported)\s+(?:command|cmd|parameter)|(?:command|cmd)\s+not\s+found|not supported|permission denied|not authenticated|^\s*(?:NG\b|ERROR\b|FAIL(?:ED)?\b)/im.test(text))throw Error("SYSCON recusou o comando de limpeza. Confira o retorno no terminal.");
+ return r.status==="00000000"?"Comando de limpeza aceito pelo SYSCON. Leia os erros novamente para confirmar.":"Comando enviado, sem confirmação explícita. Leia os erros novamente para verificar.";
+}
+$("clear").onclick=()=>{
+ if(!canClearHistory(!!port&&!closing,busy,authenticated,connectedMode))return;
+ const cmd=clearHistoryCommand(connectedMode);
+ if(!confirm("Isso apaga permanentemente o histórico de erros do console. Exporte o log antes. Enviar "+cmd+"?"))return;
+ $("terminalPanel").open=true;
+ run(async()=>{detail("Enviando "+cmd+"...");const r=await exchange(cmd,2000,true);log("Retorno da limpeza: "+r.raw);detail(clearHistoryResponse(r,cmd))})
+};
 function sendCommand(){$("terminalPanel").open=true;const cmd=$("command").value.trim();if(!cmd)return;if(cmd.toLowerCase()==="auth"){run(authenticate);return}if(!/^(VER|ERRLOG GET [0-9A-F]{2}|errlog|lasterrlog|becount|eepcsum|getrtc)$/i.test(cmd)&&!confirm("Este comando manual pode alterar o estado do console. Enviar mesmo assim?"))return;run(async()=>{const r=await exchange(cmd,1500);detail("Resposta recebida. Confira o terminal.");const newRows=decodeRows(r.data);if(newRows.length){records=newRows;render()}})}
 $("send").onclick=sendCommand;$("command").addEventListener("keydown",e=>{if(e.key==="Enter"&&!$("send").disabled)sendCommand()});$("reset").onclick=()=>{if(!busy){history="";$("terminal").textContent=""}};
 $("analyze").onclick=()=>{records=decodeRows($("paste").value);render();detail("Análise offline: "+records.length+" códigos identificados.");$("progress").value=0};
@@ -117,7 +132,7 @@ const shortcuts={
 };
 let traceText="",tracePending="",powerState="unknown";
 function getShortcut(id,mode){const s=shortcuts[id];if(!s||!s.modes.includes(mode))return null;return mode==="CXR"?(s.external||s.cmd):s.cmd}
-function updateShortcuts(connected){const mode=connected?connectedMode:$("mode").value;for(const id of Object.keys(shortcuts)){$(id).disabled=!connected||busy||!authenticated||!getShortcut(id,mode);$(id).title=getShortcut(id,mode)||"Comando não confirmado neste modo"}$("powerNote").textContent=mode==="CXR"?"CXR externo: comandos internos indisponíveis. Para Bringup, utilize CXRF após preparar a placa conforme o guia.":mode==="SW"?"SW: comandos internos. BE Count e Reset SW não são oferecidos automaticamente neste modo por diferenças entre firmwares. Limpeza de erros não confirmada para SW.":"CXRF: comandos internos após autenticação e preparação DIAG da placa."}
+function updateShortcuts(connected){const mode=connected?connectedMode:$("mode").value;for(const id of Object.keys(shortcuts)){$(id).disabled=!connected||busy||!authenticated||!getShortcut(id,mode);$(id).title=getShortcut(id,mode)||"Comando não confirmado neste modo"}$("powerNote").textContent=mode==="CXR"?"CXR externo: comandos internos indisponíveis. Para Bringup, utilize CXRF após preparar a placa conforme o guia.":mode==="SW"?"SW: comandos internos. BE Count e Reset SW não são oferecidos automaticamente neste modo por diferenças entre firmwares.":"CXRF: comandos internos após autenticação e preparação DIAG da placa."}
 function resetPhases(){for(let i=0;i<6;i++){const p=$("phase"+i);p.className="phase";p.textContent="PS"+i+" —"}}
 function showPower(value,label){powerState=value;$("powerState").textContent=label;$("powerState").className="status "+(value==="fatal"?"err":value==="on"?"on":"")}
 function resetTrace(){traceText="";tracePending="";resetPhases();showPower("unknown","Estado não identificado");$("bootTrace").textContent="Aguardando mensagens do SYSCON."}
@@ -201,7 +216,7 @@ for(const b of hdmiButtons)b.onclick=()=>{const op=b.dataset.hdmi,cfg=hdmiOps[op
 for(const id of ["hdmiChannel","hdmiBus","hdmiDev","hdmiOffset","hdmiSize"])$(id).addEventListener("input",()=>updateHdmi(!!port&&!closing));
 $("hdmiReadReg").onclick=()=>executeHdmi(hdmiPreview(),2000);
 $("hdmiClear").onclick=()=>{if(!busy)resetHdmi()};
-$("hdmiExport").onclick=()=>save("ps3-hdmi-diagnostico.txt","UPStation PS3 SYSCON Inspector v0.5.0\n"+new Date().toISOString()+"\n"+(hdmiHistory||"Nenhum resultado capturado."),"text/plain;charset=utf-8");
+$("hdmiExport").onclick=()=>save("ps3-hdmi-diagnostico.txt","UPStation PS3 SYSCON Inspector v0.5.1\n"+new Date().toISOString()+"\n"+(hdmiHistory||"Nenhum resultado capturado."),"text/plain;charset=utf-8");
 
 
 let haLast=null;
@@ -282,7 +297,7 @@ $("hdmiAuto").onclick=()=>{
  })
 };
 $("haAnalyze").onclick=()=>{if(busy)return;const raw=$("haOffline").value;if(!raw.trim())return;const text=haClean(raw);const contexts=text.split(/(?=--\s*HDMI\s+Channel\s+[0-9a-f]+\s+Context)/i).filter(x=>haFields(x).video||haFields(x).plug||haFields(x).chip);const first=contexts[0]||raw,last=contexts[contexts.length-1]||raw;showHdmiAuto(haReport({first,last,type:raw,edid:raw,offline:true,channel:$("hdmiChannel").value}),raw);$("hdmiAutoProgress").value=4};
-$("hdmiAutoExport").onclick=()=>{if(!haLast)return;const {report,raw,date}=haLast;const body=haKeys.map(k=>k+": "+report.items[k].label+"\n"+report.items[k].note).join("\n\n");save("ps3-hdmi-teste-automatico.txt","UPStation PS3 SYSCON Inspector v0.5.0\n"+date+"\nCanal: "+report.channel+"\n"+(report.offline?"Análise offline":"Teste serial")+"\n\n"+body+"\n\nConclusão: "+report.conclusion+"\n\nConsultas incompletas:\n"+report.errors.join("\n")+"\n\nLog original:\n"+raw,"text/plain;charset=utf-8")};
+$("hdmiAutoExport").onclick=()=>{if(!haLast)return;const {report,raw,date}=haLast;const body=haKeys.map(k=>k+": "+report.items[k].label+"\n"+report.items[k].note).join("\n\n");save("ps3-hdmi-teste-automatico.txt","UPStation PS3 SYSCON Inspector v0.5.1\n"+date+"\nCanal: "+report.channel+"\n"+(report.offline?"Análise offline":"Teste serial")+"\n\n"+body+"\n\nConclusão: "+report.conclusion+"\n\nConsultas incompletas:\n"+report.errors.join("\n")+"\n\nLog original:\n"+raw,"text/plain;charset=utf-8")};
 
 setMode();buttons();
 </script></body></html>
